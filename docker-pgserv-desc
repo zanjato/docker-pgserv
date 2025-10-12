@@ -1,0 +1,38 @@
+alias docker="rootlessenv docker"
+
+docker build . \
+  -f Dockerfile-pgserv \
+  -t rct-pgserv-15:1; \
+docker image prune -f
+
+docker network create pgsnet --ipv6 \
+  --subnet='fd8e:eec8:8f8f:0::/64' \
+  --subnet='172.30.0.0/28'
+
+docker run -d \
+  -h pgserv --network pgsnet  \
+  --env-file "${HOME}/.pgserv/pg.env" \
+  --memory=1g --memory-swap=4g \
+  -v "${HOME}/.pgserv/dbs":/dbs \
+  -v "${HOME}/.pgserv/pg_su_passwd":/tmp/pg_su_passwd \
+  --name pgserv rct-pgserv-15:1 \
+  --listen_addresses='*' \
+  --max_wal_senders=0 --wal_level=minimal \
+  --fsync=off --full_page_writes=off \
+  --synchronous_commit=off \
+  --shared_buffers=256MB \
+  --maintenance_work_mem=256MB \
+  --work_mem=2MB \
+  --temp_buffers=2MB \
+  --checkpoint_timeout=15min \
+  --max_wal_size=128MB \
+  --wal_buffers=64MB \
+  --max_connections=20 \
+  --autovacuum=off
+
+docker exec -it pgserv psql -U postgres -c '\l'
+
+docker run -it --rm \
+  --network pgsnet \
+   --name pgsvr1 rct-pgserv-15:1 \
+   psql -h pgserv -U postgres -W -c '\l'

@@ -1,0 +1,82 @@
+FROM registry.astralinux.ru/library/astra/ubi18:1.8.1uu2
+
+ENV DEBCONF_NOWARNINGS=yes \
+    DEBIAN_FRONTEND=noninteractive \
+    TERM=xterm
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install \
+      -qy --no-install-recommends --no-install-suggests \
+      locales tzdata; \
+#
+    apt-get purge -y --auto-remove; \
+    find /var/log -type f -delete ; \
+    rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+
+ENV TZ=Europe/Moscow
+
+RUN set -eux; \
+    ln -sf "/usr/share/zoneinfo/${TZ}" /etc/localtime; \
+    echo $'ru_RU.UTF-8 UTF-8\nen_US.UTF-8 UTF-8' >>/etc/locale.gen; \
+    locale-gen; locale -a
+
+ENV LANG=ru_RU.UTF-8 \
+    LANGUAGE=en_US \
+    LC_NUMERIC=C \
+    LC_MESSAGES=en_US.UTF-8 \
+#
+    PG_MAJOR=15 \
+    PGDATA=/dbs
+
+RUN set -eux; \
+    groupadd -r postgres --gid=999; \
+    useradd -r -g postgres --uid=999 --home-dir=/var/lib/postgresql --shell=/bin/bash postgres; \
+    install --verbose --directory --owner postgres --group postgres --mode 1777 /var/lib/postgresql; \
+#
+    apt-get update; \
+    apt-get install \
+      -qy --no-install-recommends --no-install-suggests \
+      less libnss-wrapper xz-utils zstd postgresql-common; \
+    sed -ri 's/^#(create_main_cluster) .*$/\1 = false/' \
+        /etc/postgresql-common/createcluster.conf; \
+    apt-get install \
+      -qy --no-install-recommends --no-install-suggests \
+      "postgresql-${PG_MAJOR}"; \
+#
+    apt-get purge -y --auto-remove; \
+    find /var/log -type f -delete ; \
+    rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*; \
+#
+    install --verbose --directory --owner postgres --group postgres --mode 3777 /var/run/postgresql; \
+    install --verbose --directory --owner postgres --group postgres --mode 1777 "$PGDATA"
+
+ENV PATH="${PATH}:/usr/lib/postgresql/${PG_MAJOR}/bin"
+
+COPY gosu-amd64 \
+     docker-entrypoint.sh \
+     docker-ensure-initdb.sh \
+     relax-dbs-perms.sh \
+     my-entrypoint.sh \
+     /usr/local/bin/
+
+RUN set -eux; \
+    cd /usr/local/bin; \
+    mv gosu{-amd64,}; \
+    chmod +rx \
+      gosu \
+      docker-entrypoint.sh \
+      docker-ensure-initdb.sh \
+      relax-dbs-perms.sh \
+      my-entrypoint.sh; \
+    ln -sT docker-ensure-initdb.sh \
+           docker-enforce-initdb.sh; \
+    mkdir /docker-entrypoint-initdb.d
+
+ENTRYPOINT ["my-entrypoint.sh"]
+
+STOPSIGNAL SIGINT
+
+EXPOSE 5432
+
+CMD ["postgres"]
